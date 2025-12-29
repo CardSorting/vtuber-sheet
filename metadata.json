@@ -1,0 +1,5 @@
+{
+  "name": "Anime Character Sheet Compiler",
+  "description": "A generative design tool that compiles structured JSON character definitions into visual anime style guides using Gemini 2.5 Flash Image.",
+  "requestFramePermissions": []
+}
