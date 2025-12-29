@@ -345,6 +345,17 @@ export default function App() {
 
   const compileToKeyVisualPrompt = (config: CharacterSheetRoot, scenario: string): string => {
     const char = config.character.full_body;
+    
+    // Collect accessories
+    const accessories = config.character.accessories_and_bag.items.map(i => i.label_en).join(', ');
+    const bag = config.character.accessories_and_bag.bag.style;
+    
+    // Collect distinct features from outfit layers (some might be important accessories like headphones)
+    const significantLayers = config.character.outfit_layers
+        .filter(l => l.detail_level === 'high' || l.render === 'separate_object')
+        .map(l => l.label_en)
+        .join(', ');
+
     // We strictly use the scenario provided by the planner, but wrap it in style enforcement
     return `Create a high-quality Anime Illustration (Key Visual / Wallpaper). 
     
@@ -356,14 +367,21 @@ export default function App() {
     Hair: ${char.hair.style}, ${char.hair.color}, ${char.hair.notes}.
     Outfit: ${char.outfit_core.top}, ${char.outfit_core.skirt || ''}, ${char.outfit_core.legwear || ''}, ${char.outfit_core.shoes || ''}.
     ${char.outfit_core.armwear ? `Arms: ${char.outfit_core.armwear}` : ''}
+    ${char.outfit_core.tie ? `Neckwear: ${char.outfit_core.tie}` : ''}
     
-    ART STYLE:
-    ${config.style.rendering}, ${config.style.shading}.
-    Palette: ${config.style.color_palette.primary.join(', ')}.
-    High production value, 4k, detailed background, atmospheric lighting, masterpiece, trending on pixiv.
+    KEY ACCESSORIES & DETAILS:
+    ${accessories ? `Carried Items: ${accessories}.` : ''}
+    ${bag ? `Bag: ${bag}.` : ''}
+    ${significantLayers ? `Notable Gear: ${significantLayers}.` : ''}
+    
+    ART STYLE & ATMOSPHERE:
+    Rendering: ${config.style.rendering}, ${config.style.shading}, ${config.style.line_art}.
+    Colors: Primary(${config.style.color_palette.primary.join(', ')}), Accents(${config.style.color_palette.accent.join(', ')}).
+    Vibe hints from sheet: ${config.canvas.background.style} atmosphere.
+    High production value, 4k, detailed background, dynamic lighting, masterpiece, trending on pixiv.
     
     NEGATIVE PROMPT:
-    text, labels, annotations, chart, reference sheet, white background, low quality, bad anatomy, split screen, multiple views.
+    text, labels, annotations, chart, reference sheet, white background, low quality, bad anatomy, split screen, multiple views, cropped head.
     `;
   };
 
@@ -423,6 +441,37 @@ export default function App() {
      } catch(e) {
          setError("Invalid JSON");
      }
+  };
+
+  const handleRefreshKeyVisuals = () => {
+      if (!apiKey && !process.env.API_KEY) {
+          setError("API Key required to regenerate visuals.");
+          return;
+      }
+      try {
+          const config = JSON.parse(jsonContent);
+          let refPayload = undefined;
+          if (referenceImage) {
+              refPayload = {
+                  base64: referenceImage.split(',')[1],
+                  mimeType: referenceImage.split(';')[0].split(':')[1]
+              };
+          }
+          
+          setKeyVisuals([]);
+          
+          // Enqueue Planner
+          const planTask: QueueTask = {
+               id: Date.now() + '_plan_refresh',
+               type: 'PLAN_VISUALS',
+               desc: 'Refreshing Visual Concepts (Gemini 3 Flash)...',
+               payload: { config, refImage: refPayload }
+          };
+          setQueue(prev => [...prev, planTask]);
+          
+      } catch (e) {
+          setError("Invalid JSON configuration.");
+      }
   };
 
   const handleGenerateVariations = async () => {
@@ -662,13 +711,24 @@ export default function App() {
             )}
 
             {/* Key Visuals Grid */}
-            {keyVisuals.length > 0 && (
-                <div>
-                     <div className="flex items-center gap-4 mb-4">
+            {(keyVisuals.length > 0 || imageUrl) && (
+                <div className="mt-8">
+                     <div className="flex items-center justify-between mb-4 gap-4">
                         <div className="h-px bg-gray-800 flex-1"></div>
-                        <span className="text-[10px] text-gray-500 font-mono uppercase tracking-widest">Generated Key Visuals</span>
+                        <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-gray-500 font-mono uppercase tracking-widest">Key Visuals</span>
+                            <button 
+                                onClick={handleRefreshKeyVisuals}
+                                disabled={isProcessing}
+                                className="text-gray-500 hover:text-teal-400 transition-colors p-1 rounded hover:bg-gray-800 group"
+                                title="Regenerate Key Visuals"
+                            >
+                                <svg className={`w-3.5 h-3.5 ${isProcessing && queue.some(t => t.type.includes('VISUAL')) ? 'animate-spin text-teal-500' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                            </button>
+                        </div>
                         <div className="h-px bg-gray-800 flex-1"></div>
                      </div>
+                     
                      <div className="grid grid-cols-2 gap-4">
                         {keyVisuals.map((kv, i) => (
                             <div key={i} className="relative group shadow-lg aspect-video">
@@ -690,10 +750,16 @@ export default function App() {
                         ))}
                         {/* Placeholder for pending visuals if processing */}
                         {isProcessing && queue.some(t => t.type === 'KEY_VISUAL' || t.type === 'PLAN_VISUALS') && (
-                            <div className="aspect-video bg-gray-800 rounded border border-gray-700 flex items-center justify-center animate-pulse">
-                                <span className="text-xs text-gray-500 font-mono text-center px-4">
-                                    {queue.some(t => t.type === 'PLAN_VISUALS') ? 'Dreaming up scenarios...' : 'Rendering Visual...'}
+                            <div className="aspect-video bg-gray-800/50 rounded border border-gray-700/50 flex flex-col items-center justify-center animate-pulse gap-2">
+                                <div className="w-6 h-6 border-2 border-teal-500/50 border-t-teal-400 rounded-full animate-spin"></div>
+                                <span className="text-[10px] text-gray-500 font-mono text-center px-4">
+                                    {queue.some(t => t.type === 'PLAN_VISUALS') ? 'Dreaming...' : 'Rendering...'}
                                 </span>
+                            </div>
+                        )}
+                        {!isProcessing && keyVisuals.length === 0 && (
+                            <div className="col-span-2 py-8 text-center border border-gray-800 border-dashed rounded text-gray-600 text-xs font-mono">
+                                No visuals generated. Click refresh to create.
                             </div>
                         )}
                      </div>
